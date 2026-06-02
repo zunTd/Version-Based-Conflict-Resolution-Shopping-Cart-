@@ -294,3 +294,89 @@ Availability + Partition Tolerance
 ```
 
 Client nodes can update local cart data independently. The system may temporarily become inconsistent, but after synchronization, the merge algorithm produces a consistent final cart.
+
+## 11. Thuật toán
+
+Thuật toán Merge / Sync tất cả node
+
+BẮT ĐẦU
+   |
+   v
+Server đọc dữ liệu từ tất cả client node
+(phone, laptop, tablet, desktop, ...)
+   |
+   v
+Lấy cart đầu tiên làm mergedCart ban đầu
+   |
+   v
+Còn client node chưa merge không?
+   |
+   +---- Có ----> Lấy cart tiếp theo
+   |                 |
+   |                 v
+   |          MERGE_TWO_CARTS(mergedCart, cart hiện tại)
+   |                 |
+   |                 v
+   |          Cập nhật mergedCart
+   |                 |
+   |                 v
+   |          Quay lại kiểm tra node tiếp theo
+   |
+   +---- Không ----> Tăng versionVector["server"]
+                     |
+                     v
+              Ghi kết quả vào Server Node
+                     |
+                     v
+              Đồng bộ kết quả về tất cả client node
+                     |
+                     v
+                  KẾT THÚC
+
+
+Thuật toán MERGE_TWO_CARTS
+
+MERGE_TWO_CARTS(cartA, cartB)
+   |
+   v
+1. Gộp deletedItems của cartA và cartB
+   |
+   v
+2. Tạo resultItems rỗng
+   |
+   v
+3. Duyệt từng item trong cartA.items
+   |
+   v
+Item có bị Tombstone chặn không?
+   |
+   +---- Có ----> Bỏ item
+   |
+   +---- Không -> Đưa item vào resultItems
+   |
+   v
+4. Duyệt từng item trong cartB.items
+   |
+   v
+Item có bị Tombstone chặn không?
+   |
+   +---- Có ----> Bỏ item
+   |
+   +---- Không -> Item đã có trong resultItems chưa?
+                    |
+                    +---- Chưa ----> Thêm item vào resultItems
+                    |
+                    +---- Rồi ----> So sánh Version Vector
+                                      |
+                                      v
+                              Chọn item mới hơn
+                              Nếu concurrent thì chọn updatedAt mới hơn
+   |
+   v
+5. Xóa tombstone cũ nếu item đã được thêm lại hợp lệ
+   |
+   v
+6. Tính resultVersion = maxVector(cartA, cartB)
+   |
+   v
+7. Trả về mergedCart
