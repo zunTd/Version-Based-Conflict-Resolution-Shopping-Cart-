@@ -1,0 +1,12 @@
+{
+  "nodeId": "phone",
+  "sessionId": "U01",
+  "items": {},
+  "deletedItems": {},
+  "versionVector": {
+    "phone": 0,
+    "laptop": 0,
+    "server": 0
+  },
+  "operationLog": []
+}

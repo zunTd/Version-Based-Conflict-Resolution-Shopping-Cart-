@@ -1,4 +1,8 @@
-const { readCarts, writeCarts } = require("./cartService");
+const {
+  readCarts,
+  writeCarts,
+  getClientNodeIds
+} = require("./cartService");
 
 function maxVersionVector(vectorA = {}, vectorB = {}) {
   const result = {};
@@ -52,9 +56,6 @@ function compareVersionVector(vectorA = {}, vectorB = {}) {
   return "CONCURRENT";
 }
 
-/**
- * Gộp tombstone của 2 node.
- */
 function mergeDeletedItems(deletedItemsA = {}, deletedItemsB = {}) {
   const result = {
     ...deletedItemsA
@@ -98,13 +99,6 @@ function mergeDeletedItems(deletedItemsA = {}, deletedItemsB = {}) {
   return result;
 }
 
-/**
- * Kiểm tra item có phải là item được thêm lại sau khi bị xóa không.
- *
- * Nếu resurrectedAt > deletedAt:
- * - ADD này là thao tác khôi phục item.
- * - Tombstone cũ không được xóa item này nữa.
- */
 function isResurrectedAfterDelete(item, deleteRecord) {
   if (!item || !deleteRecord) {
     return false;
@@ -120,26 +114,6 @@ function isResurrectedAfterDelete(item, deleteRecord) {
   return resurrectedTime > deletedTime;
 }
 
-/**
- * Kiểm tra DELETE có chặn item này không.
- *
- * Quy tắc:
- *
- * 1. Nếu không có tombstone:
- *    => item được giữ.
- *
- * 2. Nếu item là sản phẩm được thêm lại sau tombstone:
- *    => item được giữ.
- *
- * 3. Nếu DELETE mới hơn item:
- *    => item bị xóa.
- *
- * 4. Nếu DELETE concurrent với UPDATE:
- *    => DELETE thắng.
- *
- * 5. Nếu item mới hơn DELETE nhưng không phải resurrect:
- *    => item được giữ.
- */
 function isDeletedBlockingItem(item, deletedItems = {}) {
   const deleteRecord = deletedItems[item.itemId];
 
@@ -147,12 +121,6 @@ function isDeletedBlockingItem(item, deletedItems = {}) {
     return false;
   }
 
-  /**
-   * Đây là đoạn sửa lỗi chính:
-   * Nếu user đã merge xóa xong rồi thêm lại sản phẩm,
-   * item sẽ có resurrectedAt mới hơn deletedAt.
-   * Khi đó không được để tombstone cũ xóa item nữa.
-   */
   if (isResurrectedAfterDelete(item, deleteRecord)) {
     return false;
   }
@@ -177,11 +145,6 @@ function isDeletedBlockingItem(item, deletedItems = {}) {
   return false;
 }
 
-/**
- * Nếu cùng một item tồn tại ở cả 2 node:
- * - Nếu xác định được version mới hơn, lấy bản mới hơn.
- * - Nếu concurrent, lấy updatedAt mới hơn.
- */
 function getLatestItem(itemA, itemB) {
   const compareResult = compareVersionVector(
     itemA.versionVector,
@@ -206,13 +169,6 @@ function getLatestItem(itemA, itemB) {
   return itemB;
 }
 
-/**
- * Dọn tombstone cũ.
- *
- * Nếu item đã được thêm lại sau khi xóa,
- * tombstone cũ phải bị loại khỏi deletedItems,
- * nếu không lần merge sau nó lại tiếp tục xóa item.
- */
 function removeOldTombstones(resultItems, resultDeletedItems) {
   const cleanedDeletedItems = {
     ...resultDeletedItems
@@ -244,9 +200,6 @@ function removeOldTombstones(resultItems, resultDeletedItems) {
   return cleanedDeletedItems;
 }
 
-/**
- * Thuật toán merge chính.
- */
 function mergeTwoCarts(cartA, cartB) {
   const resultDeletedItems = mergeDeletedItems(
     cartA.deletedItems,
@@ -255,7 +208,7 @@ function mergeTwoCarts(cartA, cartB) {
 
   const resultItems = {};
 
-  for (const itemId of Object.keys(cartA.items)) {
+  for (const itemId of Object.keys(cartA.items || {})) {
     const item = cartA.items[itemId];
 
     if (!isDeletedBlockingItem(item, resultDeletedItems)) {
@@ -263,7 +216,7 @@ function mergeTwoCarts(cartA, cartB) {
     }
   }
 
-  for (const itemId of Object.keys(cartB.items)) {
+  for (const itemId of Object.keys(cartB.items || {})) {
     const item = cartB.items[itemId];
 
     if (isDeletedBlockingItem(item, resultDeletedItems)) {
@@ -290,58 +243,76 @@ function mergeTwoCarts(cartA, cartB) {
     cartB.versionVector
   );
 
-  resultVersion.server = (resultVersion.server || 0) + 1;
-
   return {
     nodeId: "server",
-    sessionId: cartA.sessionId,
+    sessionId: cartA.sessionId || cartB.sessionId || "U01",
     items: resultItems,
     deletedItems: cleanedDeletedItems,
     versionVector: resultVersion,
     operationLog: [
-      ...cartA.operationLog,
-      ...cartB.operationLog,
-      {
-        operation: "MERGE",
-        fromNodes: [cartA.nodeId, cartB.nodeId],
-        nodeId: "server",
-        versionVector: resultVersion,
-        timestamp: new Date().toISOString()
-      }
+      ...(cartA.operationLog || []),
+      ...(cartB.operationLog || [])
     ]
   };
 }
 
-/**
- * Merge phone và laptop vào server,
- * sau đó đồng bộ kết quả về cả phone và laptop.
- */
-function mergePhoneAndLaptop() {
+function mergeManyCarts(cartsToMerge) {
+  if (!cartsToMerge || cartsToMerge.length === 0) {
+    throw new Error("Không có cart nào để merge");
+  }
+
+  let mergedCart = cartsToMerge[0];
+
+  for (let i = 1; i < cartsToMerge.length; i++) {
+    mergedCart = mergeTwoCarts(mergedCart, cartsToMerge[i]);
+  }
+
+  mergedCart.versionVector.server = (mergedCart.versionVector.server || 0) + 1;
+
+  mergedCart.operationLog.push({
+    operation: "MERGE_ALL_NODES",
+    nodeId: "server",
+    mergedNodes: cartsToMerge.map((cart) => cart.nodeId),
+    versionVector: mergedCart.versionVector,
+    timestamp: new Date().toISOString()
+  });
+
+  return {
+    ...mergedCart,
+    nodeId: "server"
+  };
+}
+
+function mergeAllNodes() {
   const carts = readCarts();
+  const clientNodeIds = getClientNodeIds();
 
-  const phoneCart = carts.phone;
-  const laptopCart = carts.laptop;
+  if (clientNodeIds.length === 0) {
+    throw new Error("Không có client node nào để merge");
+  }
 
-  const mergedCart = mergeTwoCarts(phoneCart, laptopCart);
+  const cartsToMerge = clientNodeIds.map((nodeId) => carts[nodeId]);
+  const mergedCart = mergeManyCarts(cartsToMerge);
 
-  carts.server = {
+  const nextCarts = {
+    ...carts
+  };
+
+  nextCarts.server = {
     ...mergedCart,
     nodeId: "server"
   };
 
-  carts.phone = {
-    ...mergedCart,
-    nodeId: "phone"
-  };
+  for (const nodeId of clientNodeIds) {
+    nextCarts[nodeId] = {
+      ...mergedCart,
+      nodeId
+    };
+  }
 
-  carts.laptop = {
-    ...mergedCart,
-    nodeId: "laptop"
-  };
+  writeCarts(nextCarts);
 
-  writeCarts(carts);
-
-  return carts;
+  return nextCarts;
 }
 
 module.exports = {
@@ -353,5 +324,6 @@ module.exports = {
   getLatestItem,
   removeOldTombstones,
   mergeTwoCarts,
-  mergePhoneAndLaptop
+  mergeManyCarts,
+  mergeAllNodes
 };

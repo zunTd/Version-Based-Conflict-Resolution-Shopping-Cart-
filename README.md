@@ -4,73 +4,64 @@
 
 This project demonstrates version-based conflict resolution for a distributed shopping cart system.
 
-The system simulates a user using the same shopping cart on two devices:
+The system simulates a user using the same shopping cart on multiple client nodes. Initially, the system includes:
 
 - Phone Node
 - Laptop Node
+- Server Node
 
-Both devices can add, update, or delete cart items independently. The Server Node merges the cart states and produces a consistent final cart.
+The system also supports dynamic node creation from the web interface, such as:
 
-The project focuses on:
+- Tablet Node
+- Desktop Node
+
+Each client node can add, update, or delete cart items independently. The Server Node merges all current client nodes and produces a consistent final cart.
+
+Main concepts:
 
 - Version Vector
 - Tombstone / Deleted Items
 - Conflict Resolution
 - Eventual Consistency
-- Distributed Cart Synchronization
+- Dynamic Add Node
+- Separate JSON storage per node
+- Horizontal scalability simulation
 
 ---
 
 ## 2. Main Conflict Rules
 
-The system follows these conflict resolution rules:
-
-1. If one device deletes an item, the item is deleted after merge.
-2. If one device deletes item A and another device adds item B, both changes are preserved.
-3. If both devices update the same item, the latest update is selected.
-4. If one device updates item quantity and another device deletes the same item, delete wins.
+1. If one node deletes an item and another node still has an old copy, delete wins.
+2. If one node deletes item A and another node adds item B, both changes are preserved.
+3. If multiple nodes update the same item, the latest update is selected.
+4. If one node updates item quantity and another node deletes the same item, delete wins.
 5. If an item was deleted and merged, then later added again, the item is restored.
+6. New nodes added from the UI are included in the version vector and merge process.
 
 ---
 
 ## 3. System Architecture
 
-The system simulates three distributed nodes:
+The system uses simulated distributed nodes. Each node has its own JSON storage file.
 
 | Node | Description |
 |---|---|
 | Phone Node | Simulates cart data on mobile device |
 | Laptop Node | Simulates cart data on laptop device |
-| Server Node | Merges cart states and stores final result |
+| Dynamic Client Node | New node added from UI, for example tablet or desktop |
+| Server Node | Merges all client node states and stores final result |
 
 Communication is implemented using REST API.
 
-Storage is implemented using JSON file.
+Storage is implemented using separate JSON files.
 
 ---
 
-## 4. Tech Stack
-
-### Backend
-
-- Node.js
-- Express.js
-- JSON file storage
-
-### Frontend
-
-- ReactJS
-- Vite
-- Axios
-- CSS
-
----
-
-## 5. Project Structure
+## 4. Project Structure
 
 ```txt
 CSDLPT/
-│
+|
 ├── backend/
 │   ├── server.js
 │   ├── package.json
@@ -78,25 +69,27 @@ CSDLPT/
 │   │   ├── cartService.js
 │   │   └── mergeService.js
 │   └── data/
-│       └── carts.json
-│
+│       ├── nodes.json
+│       ├── phone-cart.json
+│       ├── laptop-cart.json
+│       ├── server-cart.json
+│       └── <node>-cart.json
+|
 ├── frontend/
 │   ├── package.json
 │   └── src/
 │       ├── App.jsx
 │       ├── App.css
 │       └── api.js
-│
+|
 └── README.md
 ```
 
 ---
 
-## 6. How to Run
+## 5. How to Run
 
-### Step 1: Run Backend
-
-Open terminal in the backend folder:
+### Backend
 
 ```bash
 cd backend
@@ -110,17 +103,7 @@ Backend runs at:
 http://localhost:5000
 ```
 
-Test API:
-
-```txt
-http://localhost:5000/api/carts
-```
-
----
-
-### Step 2: Run Frontend
-
-Open another terminal in the frontend folder:
+### Frontend
 
 ```bash
 cd frontend
@@ -137,7 +120,27 @@ http://localhost:5173
 
 ---
 
-## 7. Main API Endpoints
+## 6. Main API Endpoints
+
+### Get nodes
+
+```txt
+GET /api/nodes
+```
+
+### Add new node
+
+```txt
+POST /api/nodes
+```
+
+Body:
+
+```json
+{
+  "nodeId": "tablet"
+}
+```
 
 ### Get all carts
 
@@ -151,29 +154,10 @@ GET /api/carts
 POST /api/carts/:nodeId/items
 ```
 
-Example body:
-
-```json
-{
-  "itemId": "P01",
-  "name": "iPhone 15",
-  "price": 20000000,
-  "quantity": 1
-}
-```
-
 ### Update quantity
 
 ```txt
 PATCH /api/carts/:nodeId/items/:itemId/quantity
-```
-
-Example body:
-
-```json
-{
-  "quantity": 3
-}
 ```
 
 ### Delete item
@@ -182,25 +166,47 @@ Example body:
 DELETE /api/carts/:nodeId/items/:itemId
 ```
 
-### Merge carts
+### Merge all client nodes
 
 ```txt
 POST /api/merge
 ```
 
-### Reset demo
+### Reset data but keep nodes
 
 ```txt
 POST /api/reset
 ```
 
+### Reset system to default nodes
+
+```txt
+POST /api/reset-system
+```
+
+This removes dynamic nodes and keeps only phone, laptop, and server.
+
+---
+
+## 7. Add Node Feature
+
+The frontend provides an input box to add a new node, for example `tablet`.
+
+When a new node is added:
+
+1. Backend adds the node to `nodes.json`.
+2. Backend creates a new storage file such as `tablet-cart.json`.
+3. Backend updates the version vector of all nodes.
+4. Frontend automatically renders the new node as a new column.
+5. The server includes the new node in future merge operations.
+
+This demonstrates horizontal scalability by adding new distributed sites.
+
 ---
 
 ## 8. Demo Scenarios
 
-### Scenario 1: Delete on one device
-
-Steps:
+### Scenario 1: Delete on one node
 
 1. Phone adds iPhone.
 2. Laptop adds iPhone.
@@ -210,81 +216,43 @@ Steps:
 Expected result:
 
 ```txt
-iPhone is removed from Phone, Laptop, and Server.
+iPhone is removed from all nodes.
 ```
-
----
 
 ### Scenario 2: Delete one item and add another item
 
-Steps:
-
-1. Phone adds iPhone.
-2. Laptop adds MacBook.
-3. Phone deletes iPhone.
-4. Laptop keeps MacBook.
-5. Click Merge / Sync.
+1. Phone deletes iPhone.
+2. Laptop adds AirPods.
+3. Click Merge / Sync.
 
 Expected result:
 
 ```txt
 iPhone is deleted.
-MacBook is preserved.
+AirPods is preserved.
 ```
 
----
+### Scenario 3: Add a new node
 
-### Scenario 3: Update same item on both devices
-
-Steps:
-
-1. Phone adds iPhone quantity = 1.
-2. Laptop adds iPhone quantity = 1.
-3. Phone updates iPhone quantity = 2.
-4. Laptop updates iPhone quantity = 5.
-5. Click Merge / Sync.
+1. Enter `tablet` in the Add Node box.
+2. Click Add Node.
+3. Tablet Node appears on the UI.
+4. Tablet adds MacBook.
+5. Phone adds iPhone.
+6. Laptop adds AirPods.
+7. Click Merge / Sync.
 
 Expected result:
 
 ```txt
-The latest update is selected.
+Server contains iPhone, AirPods, and MacBook.
+All client nodes are synchronized.
 ```
 
----
+### Scenario 4: Reset modes
 
-### Scenario 4: Update and delete same item
-
-Steps:
-
-1. Phone updates iPhone quantity.
-2. Laptop deletes iPhone.
-3. Click Merge / Sync.
-
-Expected result:
-
-```txt
-Delete wins. iPhone is removed.
-```
-
----
-
-### Scenario 5: Add item again after delete
-
-Steps:
-
-1. Phone deletes iPhone.
-2. Laptop deletes MacBook.
-3. Click Merge / Sync.
-4. Phone adds MacBook again.
-5. Laptop adds iPhone again.
-6. Click Merge / Sync.
-
-Expected result:
-
-```txt
-iPhone and MacBook are restored.
-Old tombstones are removed.
-```
+- Reset data: clears cart data but keeps dynamic nodes.
+- Reset system: removes dynamic nodes and restores only phone, laptop, and server.
 
 ---
 
@@ -292,33 +260,28 @@ Old tombstones are removed.
 
 ### Version Vector
 
-Each cart stores a version vector:
+Each cart stores a version vector. When a new node is added, the vector is extended.
 
 ```json
 {
   "phone": 2,
   "laptop": 1,
+  "tablet": 0,
   "server": 0
 }
 ```
 
-This helps the system compare updates from different nodes.
-
----
-
 ### Tombstone
 
-When an item is deleted, it is not only removed from `items`, but also stored in `deletedItems`.
-
-This prevents old item versions from appearing again after synchronization.
-
----
+When an item is deleted, it is stored in `deletedItems` so old item versions cannot reappear after synchronization.
 
 ### Eventual Consistency
 
-The system does not guarantee immediate consistency between devices. Phone and Laptop may temporarily have different cart states.
+Nodes may temporarily have different cart states. After merge, the server synchronizes the final state back to all client nodes.
 
-After merge, all nodes become consistent again.
+### Horizontal Scalability
+
+The system demonstrates horizontal growth by allowing new nodes to be added dynamically from the UI.
 
 ---
 
@@ -330,8 +293,4 @@ This system favors:
 Availability + Partition Tolerance
 ```
 
-During network delay or partition, Phone and Laptop can still update their local carts independently.
-
-The system may temporarily become inconsistent, but after synchronization, the merge algorithm produces a consistent final cart.
-
-This is an example of eventual consistency.
+Client nodes can update local cart data independently. The system may temporarily become inconsistent, but after synchronization, the merge algorithm produces a consistent final cart.

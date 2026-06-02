@@ -3,14 +3,18 @@ const cors = require("cors");
 
 const {
   getAllCarts,
+  getAllNodeIds,
+  getClientNodeIds,
+  addNode,
   addItem,
   updateItemQuantity,
   deleteItem,
-  resetCarts
+  resetCarts,
+  resetSystemToDefaultNodes
 } = require("./services/cartService");
 
 const {
-  mergePhoneAndLaptop,
+  mergeAllNodes,
   compareVersionVector
 } = require("./services/mergeService");
 
@@ -20,21 +24,48 @@ const PORT = 5000;
 app.use(cors());
 app.use(express.json());
 
-/**
- * API kiểm tra backend còn chạy hay không.
- */
 app.get("/", (req, res) => {
   res.json({
     message: "Distributed Shopping Cart Backend is running"
   });
 });
 
-/**
- * Lấy trạng thái toàn bộ các node:
- * - phone
- * - laptop
- * - server
- */
+app.get("/api/nodes", (req, res) => {
+  try {
+    res.json({
+      success: true,
+      data: {
+        nodes: getAllNodeIds(),
+        clientNodes: getClientNodeIds()
+      }
+    });
+  } catch (error) {
+    res.status(500).json({
+      success: false,
+      message: error.message
+    });
+  }
+});
+
+app.post("/api/nodes", (req, res) => {
+  try {
+    const { nodeId } = req.body;
+
+    const carts = addNode(nodeId);
+
+    res.json({
+      success: true,
+      message: `Đã thêm node ${nodeId}`,
+      data: carts
+    });
+  } catch (error) {
+    res.status(400).json({
+      success: false,
+      message: error.message
+    });
+  }
+});
+
 app.get("/api/carts", (req, res) => {
   try {
     const carts = getAllCarts();
@@ -51,32 +82,9 @@ app.get("/api/carts", (req, res) => {
   }
 });
 
-/**
- * Thêm sản phẩm vào một node.
- *
- * nodeId có thể là:
- * - phone
- * - laptop
- *
- * Body ví dụ:
- * {
- *   "itemId": "P01",
- *   "name": "iPhone 15",
- *   "price": 20000000,
- *   "quantity": 1
- * }
- */
 app.post("/api/carts/:nodeId/items", (req, res) => {
   try {
     const { nodeId } = req.params;
-
-    if (!["phone", "laptop"].includes(nodeId)) {
-      return res.status(400).json({
-        success: false,
-        message: "nodeId chỉ được là phone hoặc laptop"
-      });
-    }
-
     const { itemId, name, price, quantity } = req.body;
 
     if (!itemId || !name || price === undefined || quantity === undefined) {
@@ -95,39 +103,21 @@ app.post("/api/carts/:nodeId/items", (req, res) => {
 
     res.json({
       success: true,
-      message: `Đã thêm ${name} vào ${nodeId}`,
+      message: `Đã thêm/cập nhật ${name} vào ${nodeId}`,
       data: updatedCart
     });
   } catch (error) {
-    res.status(500).json({
+    res.status(400).json({
       success: false,
       message: error.message
     });
   }
 });
 
-/**
- * Cập nhật số lượng sản phẩm.
- *
- * Ví dụ:
- * PATCH /api/carts/phone/items/P01/quantity
- *
- * Body:
- * {
- *   "quantity": 3
- * }
- */
 app.patch("/api/carts/:nodeId/items/:itemId/quantity", (req, res) => {
   try {
     const { nodeId, itemId } = req.params;
     const { quantity } = req.body;
-
-    if (!["phone", "laptop"].includes(nodeId)) {
-      return res.status(400).json({
-        success: false,
-        message: "nodeId chỉ được là phone hoặc laptop"
-      });
-    }
 
     if (quantity === undefined || Number(quantity) < 1) {
       return res.status(400).json({
@@ -144,29 +134,16 @@ app.patch("/api/carts/:nodeId/items/:itemId/quantity", (req, res) => {
       data: updatedCart
     });
   } catch (error) {
-    res.status(500).json({
+    res.status(400).json({
       success: false,
       message: error.message
     });
   }
 });
 
-/**
- * Xóa sản phẩm khỏi một node.
- *
- * Ví dụ:
- * DELETE /api/carts/phone/items/P01
- */
 app.delete("/api/carts/:nodeId/items/:itemId", (req, res) => {
   try {
     const { nodeId, itemId } = req.params;
-
-    if (!["phone", "laptop"].includes(nodeId)) {
-      return res.status(400).json({
-        success: false,
-        message: "nodeId chỉ được là phone hoặc laptop"
-      });
-    }
 
     const updatedCart = deleteItem(nodeId, itemId);
 
@@ -176,23 +153,20 @@ app.delete("/api/carts/:nodeId/items/:itemId", (req, res) => {
       data: updatedCart
     });
   } catch (error) {
-    res.status(500).json({
+    res.status(400).json({
       success: false,
       message: error.message
     });
   }
 });
 
-/**
- * Merge giỏ hàng phone và laptop.
- */
 app.post("/api/merge", (req, res) => {
   try {
-    const carts = mergePhoneAndLaptop();
+    const carts = mergeAllNodes();
 
     res.json({
       success: true,
-      message: "Đã merge phone cart và laptop cart thành công",
+      message: "Đã merge tất cả client node vào server thành công",
       data: carts
     });
   } catch (error) {
@@ -204,7 +178,7 @@ app.post("/api/merge", (req, res) => {
 });
 
 /**
- * Reset demo.
+ * Reset dữ liệu, giữ nguyên các node đã thêm.
  */
 app.post("/api/reset", (req, res) => {
   try {
@@ -212,7 +186,7 @@ app.post("/api/reset", (req, res) => {
 
     res.json({
       success: true,
-      message: "Đã reset dữ liệu demo",
+      message: "Đã reset dữ liệu demo, giữ nguyên danh sách node",
       data: carts
     });
   } catch (error) {
@@ -224,40 +198,16 @@ app.post("/api/reset", (req, res) => {
 });
 
 /**
- * API demo tự động tình huống divergent cart.
- *
- * Kịch bản:
- * 1. Reset dữ liệu.
- * 2. Phone thêm iPhone.
- * 3. Laptop thêm AirPods.
- * 4. Merge.
- *
- * Kết quả mong muốn:
- * server cart có cả iPhone và AirPods.
+ * Reset toàn bộ hệ thống về node mặc định.
+ * Xóa các node đã thêm như tablet, desktop.
  */
-app.post("/api/demo/add-conflict", (req, res) => {
+app.post("/api/reset-system", (req, res) => {
   try {
-    resetCarts();
-
-    addItem("phone", {
-      itemId: "P01",
-      name: "iPhone 15",
-      price: 20000000,
-      quantity: 1
-    });
-
-    addItem("laptop", {
-      itemId: "P02",
-      name: "AirPods Pro",
-      price: 5000000,
-      quantity: 1
-    });
-
-    const carts = mergePhoneAndLaptop();
+    const carts = resetSystemToDefaultNodes();
 
     res.json({
       success: true,
-      message: "Demo add conflict thành công: phone và laptop thêm item khác nhau, sau đó merge.",
+      message: "Đã reset toàn bộ hệ thống về phone, laptop, server",
       data: carts
     });
   } catch (error) {
@@ -268,58 +218,6 @@ app.post("/api/demo/add-conflict", (req, res) => {
   }
 });
 
-/**
- * API demo tự động tình huống delete thắng add cũ.
- *
- * Kịch bản:
- * 1. Reset.
- * 2. Phone thêm iPhone.
- * 3. Laptop thêm iPhone.
- * 4. Phone xóa iPhone.
- * 5. Laptop vẫn giữ iPhone do chưa biết phone đã xóa.
- * 6. Merge.
- *
- * Kết quả mong muốn:
- * server cart không còn iPhone.
- */
-app.post("/api/demo/delete-wins", (req, res) => {
-  try {
-    resetCarts();
-
-    addItem("phone", {
-      itemId: "P01",
-      name: "iPhone 15",
-      price: 20000000,
-      quantity: 1
-    });
-
-    addItem("laptop", {
-      itemId: "P01",
-      name: "iPhone 15",
-      price: 20000000,
-      quantity: 1
-    });
-
-    deleteItem("phone", "P01");
-
-    const carts = mergePhoneAndLaptop();
-
-    res.json({
-      success: true,
-      message: "Demo delete-wins thành công: item đã xóa không xuất hiện lại sau khi merge.",
-      data: carts
-    });
-  } catch (error) {
-    res.status(500).json({
-      success: false,
-      message: error.message
-    });
-  }
-});
-
-/**
- * API test so sánh version vector.
- */
 app.post("/api/version/compare", (req, res) => {
   try {
     const { vectorA, vectorB } = req.body;

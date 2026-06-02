@@ -15,6 +15,7 @@
   --danger: #dc2626;
   --warning: #f59e0b;
   --gray: #64748b;
+  --cyan: #0891b2;
 
   --radius: clamp(10px, 1vw, 18px);
   --space: clamp(10px, 1vw, 18px);
@@ -66,12 +67,24 @@ body {
 .global-actions {
   display: flex;
   flex-wrap: wrap;
+  align-items: center;
   gap: clamp(6px, 0.7vw, 10px);
   background: var(--card);
   padding: clamp(10px, 1vw, 16px);
   border-radius: var(--radius);
   margin-bottom: var(--space);
   box-shadow: 0 8px 24px rgba(15, 23, 42, 0.08);
+}
+
+.add-node-box {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  margin-left: auto;
+}
+
+.add-node-box input {
+  min-width: 260px;
 }
 
 .message {
@@ -86,7 +99,7 @@ body {
 
 .cart-grid {
   display: grid;
-  grid-template-columns: repeat(3, minmax(280px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
   gap: var(--space);
   align-items: stretch;
 }
@@ -215,6 +228,10 @@ input {
   background: var(--gray);
 }
 
+.btn.cyan {
+  background: var(--cyan);
+}
+
 .server-note {
   background: white;
   border: 1px dashed #a855f7;
@@ -340,7 +357,7 @@ input {
   }
 
   .node-column {
-    max-height: calc(100vh - 190px);
+    max-height: calc(100vh - 200px);
   }
 
   .global-actions {
@@ -365,6 +382,11 @@ input {
   .btn {
     white-space: normal;
   }
+
+  .add-node-box {
+    width: 100%;
+    margin-left: 0;
+  }
 }
 
 @media (max-width: 600px) {
@@ -379,6 +401,15 @@ input {
   .global-actions {
     display: grid;
     grid-template-columns: 1fr;
+  }
+
+  .add-node-box {
+    display: grid;
+    grid-template-columns: 1fr;
+  }
+
+  .add-node-box input {
+    min-width: 0;
   }
 
   .node-header {

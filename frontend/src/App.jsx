@@ -1,13 +1,16 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import "./App.css";
 
 import {
   getCarts,
+  getNodes,
+  addNode,
   addItem,
   updateQuantity,
   deleteItem,
   mergeCarts,
   resetCarts,
+  resetSystem,
 } from "./api";
 
 const PRODUCTS = [
@@ -35,14 +38,31 @@ const PRODUCTS = [
 
 function App() {
   const [carts, setCarts] = useState(null);
+  const [nodes, setNodes] = useState([]);
+  const [clientNodes, setClientNodes] = useState([]);
+  const [newNodeId, setNewNodeId] = useState("");
   const [message, setMessage] = useState("");
   const [loading, setLoading] = useState(true);
 
-  async function loadCarts() {
+  const orderedNodes = useMemo(() => {
+    const visibleNodes = [...clientNodes];
+
+    if (nodes.includes("server")) {
+      visibleNodes.push("server");
+    }
+
+    return visibleNodes;
+  }, [nodes, clientNodes]);
+
+  async function loadAll() {
     try {
       setLoading(true);
-      const data = await getCarts();
-      setCarts(data);
+
+      const [nodeData, cartData] = await Promise.all([getNodes(), getCarts()]);
+
+      setNodes(nodeData.nodes);
+      setClientNodes(nodeData.clientNodes);
+      setCarts(cartData);
     } catch (error) {
       console.error(error);
       setMessage("Không tải được dữ liệu. Hãy kiểm tra backend port 5000.");
@@ -52,8 +72,32 @@ function App() {
   }
 
   useEffect(() => {
-    loadCarts();
+    loadAll();
   }, []);
+
+  async function handleAddNode() {
+    try {
+      const value = newNodeId.trim();
+
+      if (!value) {
+        setMessage("Vui lòng nhập tên node mới.");
+        return;
+      }
+
+      const data = await addNode(value);
+      setCarts(data);
+      setNewNodeId("");
+
+      const nodeData = await getNodes();
+      setNodes(nodeData.nodes);
+      setClientNodes(nodeData.clientNodes);
+
+      setMessage(`Đã thêm node mới: ${value}. Node mới có storage JSON riêng.`);
+    } catch (error) {
+      console.error(error);
+      setMessage(error.response?.data?.message || "Lỗi khi thêm node mới.");
+    }
+  }
 
   async function handleAddOrUpdate(nodeId, product, quantity) {
     try {
@@ -64,7 +108,7 @@ function App() {
         quantity: Number(quantity),
       });
 
-      await loadCarts();
+      await loadAll();
 
       setMessage(
         `${nodeId.toUpperCase()} thêm/cập nhật ${product.name}, số lượng ${quantity}.`
@@ -81,7 +125,7 @@ function App() {
     try {
       await updateQuantity(nodeId, product.itemId, Number(quantity));
 
-      await loadCarts();
+      await loadAll();
 
       setMessage(
         `${nodeId.toUpperCase()} chỉnh số lượng ${product.name} thành ${quantity}.`
@@ -99,10 +143,10 @@ function App() {
     try {
       await deleteItem(nodeId, product.itemId);
 
-      await loadCarts();
+      await loadAll();
 
       setMessage(
-        `${nodeId.toUpperCase()} đã xóa ${product.name}. Khi merge, DELETE sẽ thắng.`
+        `${nodeId.toUpperCase()} đã xóa ${product.name}. Khi merge, DELETE sẽ thắng nếu xung đột với update cũ.`
       );
     } catch (error) {
       console.error(error);
@@ -115,8 +159,12 @@ function App() {
       const data = await mergeCarts();
       setCarts(data);
 
+      const nodeData = await getNodes();
+      setNodes(nodeData.nodes);
+      setClientNodes(nodeData.clientNodes);
+
       setMessage(
-        "Đã Merge / Sync. Server nhận kết quả nhất quán và đồng bộ lại Phone, Laptop."
+        "Đã Merge / Sync. Server merge tất cả client node và đồng bộ kết quả về từng node."
       );
     } catch (error) {
       console.error(error);
@@ -128,10 +176,41 @@ function App() {
     try {
       const data = await resetCarts();
       setCarts(data);
-      setMessage("Đã reset toàn bộ dữ liệu demo.");
+
+      const nodeData = await getNodes();
+      setNodes(nodeData.nodes);
+      setClientNodes(nodeData.clientNodes);
+
+      setMessage("Đã reset dữ liệu demo, giữ nguyên danh sách node hiện có.");
     } catch (error) {
       console.error(error);
-      setMessage(error.response?.data?.message || "Lỗi khi reset.");
+      setMessage(error.response?.data?.message || "Lỗi khi reset dữ liệu.");
+    }
+  }
+
+  async function handleResetSystem() {
+    try {
+      const confirmed = window.confirm(
+        "Bạn có chắc muốn reset toàn bộ hệ thống không?\nCác node đã thêm như tablet, desktop sẽ bị xóa."
+      );
+
+      if (!confirmed) {
+        return;
+      }
+
+      const data = await resetSystem();
+      setCarts(data);
+
+      const nodeData = await getNodes();
+      setNodes(nodeData.nodes);
+      setClientNodes(nodeData.clientNodes);
+
+      setMessage(
+        "Đã reset toàn bộ hệ thống. Các node đã thêm bị xóa, chỉ còn Phone, Laptop và Server."
+      );
+    } catch (error) {
+      console.error(error);
+      setMessage(error.response?.data?.message || "Lỗi khi reset toàn bộ hệ thống.");
     }
   }
 
@@ -154,50 +233,61 @@ function App() {
       <header className="page-header">
         <h1>Shopping Cart Conflict Resolution</h1>
         <p>
-          Mô phỏng 2 thiết bị cập nhật giỏ hàng song song và Server merge kết
-          quả.
+          Mô phỏng nhiều node phân tán, mỗi node có storage riêng và Server merge
+          tất cả node hiện có.
         </p>
       </header>
 
       <section className="global-actions">
         <button className="btn purple" onClick={handleMerge}>
-          Merge / Sync lên Server
+          Merge / Sync tất cả node
         </button>
 
         <button className="btn gray" onClick={handleReset}>
-          Reset
+          Reset dữ liệu
         </button>
+
+        <button className="btn red" onClick={handleResetSystem}>
+          Reset toàn bộ
+        </button>
+
+        <div className="add-node-box">
+          <input
+            value={newNodeId}
+            placeholder="Nhập node mới, ví dụ: tablet"
+            onChange={(event) => setNewNodeId(event.target.value)}
+            onKeyDown={(event) => {
+              if (event.key === "Enter") {
+                handleAddNode();
+              }
+            }}
+          />
+
+          <button className="btn cyan" onClick={handleAddNode}>
+            Thêm node
+          </button>
+        </div>
       </section>
 
       {message && <div className="message">{message}</div>}
 
       <main className="cart-grid">
-        <NodeColumn
-          title="Phone Node"
-          nodeId="phone"
-          cart={carts.phone}
-          canEdit
-          onAddOrUpdate={handleAddOrUpdate}
-          onUpdateQuantity={handleUpdateQuantity}
-          onDelete={handleDelete}
-        />
-
-        <NodeColumn
-          title="Laptop Node"
-          nodeId="laptop"
-          cart={carts.laptop}
-          canEdit
-          onAddOrUpdate={handleAddOrUpdate}
-          onUpdateQuantity={handleUpdateQuantity}
-          onDelete={handleDelete}
-        />
-
-        <NodeColumn
-          title="Server Node / Merge Result"
-          nodeId="server"
-          cart={carts.server}
-          canEdit={false}
-        />
+        {orderedNodes.map((nodeId) => (
+          <NodeColumn
+            key={nodeId}
+            title={
+              nodeId === "server"
+                ? "Server Node / Merge Result"
+                : `${formatNodeName(nodeId)} Node`
+            }
+            nodeId={nodeId}
+            cart={carts[nodeId]}
+            canEdit={nodeId !== "server"}
+            onAddOrUpdate={handleAddOrUpdate}
+            onUpdateQuantity={handleUpdateQuantity}
+            onDelete={handleDelete}
+          />
+        ))}
       </main>
     </div>
   );
@@ -218,6 +308,10 @@ function NodeColumn({
   const selectedProduct = PRODUCTS.find(
     (product) => product.itemId === selectedItemId
   );
+
+  if (!cart) {
+    return null;
+  }
 
   return (
     <div className={`node-column ${nodeId}`}>
@@ -283,8 +377,8 @@ function NodeColumn({
 
       {!canEdit && (
         <div className="server-note">
-          Server không thao tác trực tiếp. Server chỉ hiển thị kết quả sau khi
-          bấm <strong>Merge / Sync</strong>.
+          Server không thao tác trực tiếp. Server merge tất cả client node khi bấm{" "}
+          <strong>Merge / Sync</strong>.
         </div>
       )}
 
@@ -319,6 +413,10 @@ function CartDisplay({ cart }) {
                 <p>Giá: {Number(item.price).toLocaleString("vi-VN")} VND</p>
                 <p>Cập nhật bởi: {item.lastUpdatedBy}</p>
                 <p>UpdatedAt: {formatTime(item.updatedAt)}</p>
+
+                {item.resurrectedAt && (
+                  <p>ResurrectedAt: {formatTime(item.resurrectedAt)}</p>
+                )}
               </div>
             ))}
           </div>
@@ -356,6 +454,13 @@ function CartDisplay({ cart }) {
       </div>
     </div>
   );
+}
+
+function formatNodeName(nodeId) {
+  return nodeId
+    .split("-")
+    .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
+    .join(" ");
 }
 
 function formatTime(value) {
