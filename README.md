@@ -204,7 +204,101 @@ This demonstrates horizontal scalability by adding new distributed sites.
 
 ---
 
-## 8. Demo Scenarios
+## 8. Merge Algorithms
+
+### 8.1. Merge / Sync All Nodes Algorithm
+
+```txt
+Algorithm MERGE_ALL_NODES
+
+Input:
+    List of all current client nodes
+
+Output:
+    A consistent cart state for the whole system
+
+Begin
+    carts ← readAllCarts()
+    clientNodes ← getAllNodesExceptServer()
+
+    mergedCart ← carts[clientNodes[0]]
+
+    for each nodeId in clientNodes from the second position do
+        mergedCart ← MERGE_TWO_CARTS(mergedCart, carts[nodeId])
+    end for
+
+    mergedCart.versionVector["server"] ← mergedCart.versionVector["server"] + 1
+    mergedCart.nodeId ← "server"
+
+    carts["server"] ← mergedCart
+
+    for each nodeId in clientNodes do
+        carts[nodeId] ← copy(mergedCart)
+        carts[nodeId].nodeId ← nodeId
+    end for
+
+    writeAllCarts(carts)
+
+    return carts
+End
+```
+
+Explanation:
+
+The server reads cart data from all current client nodes such as phone, laptop, tablet, or desktop. It merges the carts one by one using `MERGE_TWO_CARTS`. After the final merged cart is created, the server increases its version, saves the result to the Server Node, and synchronizes the same result back to all client nodes. This is how the system reaches eventual consistency after Merge / Sync.
+
+### 8.2. MERGE_TWO_CARTS Algorithm
+
+```txt
+Algorithm MERGE_TWO_CARTS(cartA, cartB)
+
+Input:
+    cartA, cartB
+
+Output:
+    mergedCart
+
+Begin
+    resultDeletedItems ← mergeDeletedItems(cartA.deletedItems, cartB.deletedItems)
+    resultItems ← empty map
+
+    for each item in cartA.items do
+        if item is not blocked by resultDeletedItems then
+            resultItems[item.itemId] ← item
+        end if
+    end for
+
+    for each item in cartB.items do
+        if item is blocked by resultDeletedItems then
+            skip item
+        else if item.itemId exists in resultItems then
+            resultItems[item.itemId] ← getLatestItem(resultItems[item.itemId], item)
+        else
+            resultItems[item.itemId] ← item
+        end if
+    end for
+
+    resultDeletedItems ← removeOldTombstones(resultItems, resultDeletedItems)
+    resultVersion ← maxVector(cartA.versionVector, cartB.versionVector)
+
+    mergedCart ← {
+        items: resultItems,
+        deletedItems: resultDeletedItems,
+        versionVector: resultVersion
+    }
+
+    return mergedCart
+End
+```
+
+Explanation:
+
+This algorithm merges two carts at item level. First, it combines the tombstones from both carts so deleted items are remembered. Then it checks each item. If an item is blocked by a tombstone, it is removed. If the same item exists in both carts, the system compares the version vectors and chooses the newer item. If the updates are concurrent, the system uses `updatedAt` to choose the latest update. Old tombstones are removed when an item is legally added again after deletion.
+
+
+---
+
+## 9. Demo Scenarios
 
 ### Scenario 1: Delete on one node
 
@@ -256,7 +350,7 @@ All client nodes are synchronized.
 
 ---
 
-## 9. Distributed Database Concepts
+## 10. Distributed Database Concepts
 
 ### Version Vector
 
@@ -285,7 +379,7 @@ The system demonstrates horizontal growth by allowing new nodes to be added dyna
 
 ---
 
-## 10. CAP Theorem Discussion
+## 11. CAP Theorem Discussion
 
 This system favors:
 
@@ -294,89 +388,3 @@ Availability + Partition Tolerance
 ```
 
 Client nodes can update local cart data independently. The system may temporarily become inconsistent, but after synchronization, the merge algorithm produces a consistent final cart.
-
-## 11. Thuật toán
-
-Thuật toán Merge / Sync tất cả node
-
-BẮT ĐẦU
-   |
-   v
-Server đọc dữ liệu từ tất cả client node
-(phone, laptop, tablet, desktop, ...)
-   |
-   v
-Lấy cart đầu tiên làm mergedCart ban đầu
-   |
-   v
-Còn client node chưa merge không?
-   |
-   +---- Có ----> Lấy cart tiếp theo
-   |                 |
-   |                 v
-   |          MERGE_TWO_CARTS(mergedCart, cart hiện tại)
-   |                 |
-   |                 v
-   |          Cập nhật mergedCart
-   |                 |
-   |                 v
-   |          Quay lại kiểm tra node tiếp theo
-   |
-   +---- Không ----> Tăng versionVector["server"]
-                     |
-                     v
-              Ghi kết quả vào Server Node
-                     |
-                     v
-              Đồng bộ kết quả về tất cả client node
-                     |
-                     v
-                  KẾT THÚC
-
-
-Thuật toán MERGE_TWO_CARTS
-
-MERGE_TWO_CARTS(cartA, cartB)
-   |
-   v
-1. Gộp deletedItems của cartA và cartB
-   |
-   v
-2. Tạo resultItems rỗng
-   |
-   v
-3. Duyệt từng item trong cartA.items
-   |
-   v
-Item có bị Tombstone chặn không?
-   |
-   +---- Có ----> Bỏ item
-   |
-   +---- Không -> Đưa item vào resultItems
-   |
-   v
-4. Duyệt từng item trong cartB.items
-   |
-   v
-Item có bị Tombstone chặn không?
-   |
-   +---- Có ----> Bỏ item
-   |
-   +---- Không -> Item đã có trong resultItems chưa?
-                    |
-                    +---- Chưa ----> Thêm item vào resultItems
-                    |
-                    +---- Rồi ----> So sánh Version Vector
-                                      |
-                                      v
-                              Chọn item mới hơn
-                              Nếu concurrent thì chọn updatedAt mới hơn
-   |
-   v
-5. Xóa tombstone cũ nếu item đã được thêm lại hợp lệ
-   |
-   v
-6. Tính resultVersion = maxVector(cartA, cartB)
-   |
-   v
-7. Trả về mergedCart
